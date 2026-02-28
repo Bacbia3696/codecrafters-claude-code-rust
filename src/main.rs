@@ -75,6 +75,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
           }
         }
       }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "Bash",
+            "description": "Execute a shell command",
+            "parameters": {
+            "type": "object",
+            "required": ["command"],
+            "properties": {
+                "command": {
+                "type": "string",
+                "description": "The command to execute"
+                }
+            }
+            }
+        }
     }]);
 
     // Loop to handle multi-turn conversations with tool calls
@@ -126,6 +143,37 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let result = match std::fs::write(file_path, content) {
                         Ok(_) => "File written successfully".to_string(),
                         Err(e) => format!("Error writing file: {}", e),
+                    };
+
+                    // Send tool result back to the model
+                    messages.push(json!({
+                        "role": "tool",
+                        "tool_call_id": tool_call_id,
+                        "content": result
+                    }));
+                }
+                if name == Some("Bash")
+                    && let Some(args_json) = args_str
+                    && let Ok(arguments) = serde_json::from_str::<Value>(args_json)
+                    && let Some(command) = arguments["command"].as_str()
+                {
+                    let output = std::process::Command::new("sh")
+                        .arg("-c")
+                        .arg(command)
+                        .output();
+
+                    let result = match output {
+                        Ok(output) => {
+                            if output.status.success() {
+                                String::from_utf8_lossy(&output.stdout).to_string()
+                            } else {
+                                format!(
+                                    "Command failed: {}",
+                                    String::from_utf8_lossy(&output.stderr)
+                                )
+                            }
+                        }
+                        Err(e) => format!("Error executing command: {}", e),
                     };
 
                     // Send tool result back to the model
