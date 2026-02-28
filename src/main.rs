@@ -54,6 +54,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "required": ["file_path"]
             }
         }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "Write",
+        "description": "Write content to a file",
+        "parameters": {
+          "type": "object",
+          "required": ["file_path", "content"],
+          "properties": {
+            "file_path": {
+              "type": "string",
+              "description": "The path of the file to write to"
+            },
+            "content": {
+              "type": "string",
+              "description": "The content to write to the file"
+            }
+          }
+        }
+      }
     }]);
 
     // Loop to handle multi-turn conversations with tool calls
@@ -87,6 +108,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let result = match std::fs::read_to_string(file_path) {
                         Ok(contents) => contents,
                         Err(e) => format!("Error reading file: {}", e),
+                    };
+
+                    // Send tool result back to the model
+                    messages.push(json!({
+                        "role": "tool",
+                        "tool_call_id": tool_call_id,
+                        "content": result
+                    }));
+                }
+                if name == Some("Write")
+                    && let Some(args_json) = args_str
+                    && let Ok(arguments) = serde_json::from_str::<Value>(args_json)
+                    && let Some(file_path) = arguments["file_path"].as_str()
+                    && let Some(content) = arguments["content"].as_str()
+                {
+                    let result = match std::fs::write(file_path, content) {
+                        Ok(_) => "File written successfully".to_string(),
+                        Err(e) => format!("Error writing file: {}", e),
                     };
 
                     // Send tool result back to the model
