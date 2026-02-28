@@ -64,10 +64,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }))
         .await?;
 
-    // You can use print statements as follows for debugging, they'll be visible when running tests.
     eprintln!("Logs from your program will appear here!");
 
-    if let Some(content) = response["choices"][0]["message"]["content"].as_str() {
+    let message = &response["choices"][0]["message"];
+
+    // Handle tool calls
+    if let Some(tool_calls) = message["tool_calls"].as_array() {
+        for tool_call in tool_calls {
+            let name = tool_call["function"]["name"].as_str();
+            let args_str = tool_call["function"]["arguments"].as_str();
+
+            if name == Some("Read")
+                && let Some(args_json) = args_str
+                && let Ok(arguments) = serde_json::from_str::<Value>(args_json)
+                && let Some(file_path) = arguments["file_path"].as_str()
+            {
+                match std::fs::read_to_string(file_path) {
+                    Ok(contents) => print!("{}", contents),
+                    Err(e) => eprintln!("Error reading file: {}", e),
+                }
+            }
+        }
+    }
+
+    // Also print content if present (models can return both)
+    if let Some(content) = message["content"].as_str()
+        && !content.is_empty()
+    {
         println!("{}", content);
     }
 
