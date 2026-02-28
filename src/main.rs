@@ -31,67 +31,85 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let client = Client::with_config(config);
 
-    #[allow(unused_variables)]
-    let response: Value = client
-        .chat()
-        .create_byot(json!({
-            "messages": [
-                {
-                    "role": "user",
-                    "content": args.prompt
-                }
-            ],
-            "model": model_name,
-            "tools": [
-                {
-                    "type": "function",
-                    "function":{
-                        "name": "Read",
-                        "description": "Read and return the content of a file",
-                        "parameters": {
-                            "type": "object",
-                            "properties": {
-                                "file_path": {
-                                    "type": "string",
-                                    "description": "The path to the file to read"
-                                }
-                            },
-                            "required": ["file_path"]
-                        }
+    // Build conversation history
+    let mut messages: Vec<Value> = vec![json!({
+        "role": "user",
+        "content": args.prompt
+    })];
+
+    // Tool definitions
+    let tools = json!([{
+        "type": "function",
+        "function": {
+            "name": "Read",
+            "description": "Read and return the content of a file",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_path": {
+                        "type": "string",
+                        "description": "The path to the file to read"
                     }
-                }
-            ]
-        }))
-        .await?;
-
-    eprintln!("Logs from your program will appear here!");
-
-    let message = &response["choices"][0]["message"];
-
-    // Handle tool calls
-    if let Some(tool_calls) = message["tool_calls"].as_array() {
-        for tool_call in tool_calls {
-            let name = tool_call["function"]["name"].as_str();
-            let args_str = tool_call["function"]["arguments"].as_str();
-
-            if name == Some("Read")
-                && let Some(args_json) = args_str
-                && let Ok(arguments) = serde_json::from_str::<Value>(args_json)
-                && let Some(file_path) = arguments["file_path"].as_str()
-            {
-                match std::fs::read_to_string(file_path) {
-                    Ok(contents) => print!("{}", contents),
-                    Err(e) => eprintln!("Error reading file: {}", e),
-                }
+                },
+                "required": ["file_path"]
             }
         }
-    }
+    }]);
 
-    // Also print content if present (models can return both)
-    if let Some(content) = message["content"].as_str()
-        && !content.is_empty()
-    {
-        println!("{}", content);
+    // Loop to handle multi-turn conversations with tool calls
+    loop {
+        let response: Value = client
+            .chat()
+            .create_byot(json!({
+                "messages": messages,
+                "model": model_name,
+                "tools": tools,
+            }))
+            .await?;
+
+        let message = &response["choices"][0]["message"];
+
+        // Handle tool calls
+        if let Some(tool_calls) = message["tool_calls"].as_array() {
+            // Add assistant's message with tool_calls to history
+            messages.push(message.clone());
+
+            for tool_call in tool_calls {
+                let name = tool_call["function"]["name"].as_str();
+                let args_str = tool_call["function"]["arguments"].as_str();
+                let tool_call_id = tool_call["id"].as_str().unwrap_or("unknown");
+
+                if name == Some("Read")
+                    && let Some(args_json) = args_str
+                    && let Ok(arguments) = serde_json::from_str::<Value>(args_json)
+                    && let Some(file_path) = arguments["file_path"].as_str()
+                {
+                    let result = match std::fs::read_to_string(file_path) {
+                        Ok(contents) => contents,
+                        Err(e) => format!("Error reading file: {}", e),
+                    };
+
+                    // Send tool result back to the model
+                    messages.push(json!({
+                        "role": "tool",
+                        "tool_call_id": tool_call_id,
+                        "content": result
+                    }));
+                }
+            }
+
+            // Continue the loop to get model's response after tool execution
+            continue;
+        }
+
+        // No tool calls - print final response and exit loop
+        if let Some(content) = message["content"].as_str()
+            && !content.is_empty()
+        {
+            println!("{}", content);
+        }
+
+        break;
     }
 
     Ok(())
